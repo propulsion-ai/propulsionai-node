@@ -48,6 +48,7 @@ export class APIError extends PropulsionAIError {
     message: string | undefined,
     headers: Headers | undefined,
   ) {
+    console.log('headers', headers);
     if (!status) {
       return new APIConnectionError({ cause: castToError(errorResponse) });
     }
