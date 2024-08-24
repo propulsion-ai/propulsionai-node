@@ -1,4 +1,5 @@
 import { VERSION } from './version';
+import { Stream } from './streaming';
 import {
   PropulsionAIError,
   APIError,
@@ -38,6 +39,18 @@ type APIResponseProps = {
 
 async function defaultParseResponse<T>(props: APIResponseProps): Promise<T> {
   const { response } = props;
+  if (props.options.stream) {
+    debug('response', response.status, response.url, response.headers, response.body);
+
+    // Note: there is an invariant here that isn't represented in the type system
+    // that if you set `stream: true` the response type must also be `Stream<T>`
+
+    if (props.options.__streamClass) {
+      return props.options.__streamClass.fromSSEResponse(response, props.controller) as any;
+    }
+
+    return Stream.fromSSEResponse(response, props.controller) as any;
+  }
   // fetch refuses to read the body when the status code is 204.
   if (response.status === 204) {
     return null as T;
@@ -104,6 +117,7 @@ export class APIPromise<T> extends Promise<T> {
   asResponse(): Promise<Response> {
     return this.responsePromise.then((p) => p.response);
   }
+
   /**
    * Gets the parsed response data and the raw `Response` instance.
    *
@@ -122,9 +136,16 @@ export class APIPromise<T> extends Promise<T> {
     return { data, response };
   }
 
-  private parse(): Promise<T> {
+  private async parse(): Promise<T> {
     if (!this.parsedPromise) {
-      this.parsedPromise = this.responsePromise.then(this.parseResponse);
+      this.parsedPromise = this.responsePromise.then(async (props) => {
+        const data = await this.parseResponse(props);
+        const task_id = props.response.headers.get('X-TASK-ID');
+        if (task_id) (data as any).task_id = task_id;
+        const poll_id = props.response.headers.get('X-POLLING-ID');
+        if (poll_id) (data as any).poll_id = poll_id;
+        return data;
+      });
     }
     return this.parsedPromise;
   }
@@ -413,7 +434,6 @@ export abstract class APIClient {
 
     const controller = new AbortController();
     const response = await this.fetchWithTimeout(url, req, timeout, controller).catch(castToError);
-
     if (response instanceof Error) {
       if (options.signal?.aborted) {
         throw new APIUserAbortError();
@@ -428,7 +448,6 @@ export abstract class APIClient {
     }
 
     const responseHeaders = createResponseHeaders(response.headers);
-
     if (!response.ok) {
       if (retriesRemaining && this.shouldRetry(response)) {
         const retryMessage = `retrying, ${retriesRemaining} attempts remaining`;
@@ -753,6 +772,7 @@ export type RequestOptions<
 
   __binaryRequest?: boolean | undefined;
   __binaryResponse?: boolean | undefined;
+  __streamClass?: typeof Stream;
 };
 
 // This is required so that we can determine if a given object matches the RequestOptions
@@ -774,6 +794,7 @@ const requestOptionsKeys: KeysEnum<RequestOptions> = {
 
   __binaryRequest: true,
   __binaryResponse: true,
+  __streamClass: true,
 };
 
 export const isRequestOptions = (obj: unknown): obj is RequestOptions => {
