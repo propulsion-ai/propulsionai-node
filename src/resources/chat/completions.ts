@@ -109,7 +109,7 @@ export interface CompletionCreateResponse {
 
   created?: number;
 
-  model?: string;
+  deployment?: string;
 
   object?: string;
 
@@ -339,7 +339,7 @@ export namespace ChatCompletionChunk {
 }
 
 export interface CompletionCreateParamsBase {
-  deployment: string;
+  model: string;
 
   messages: Array<CompletionCreateParamsBase.Message>;
 
